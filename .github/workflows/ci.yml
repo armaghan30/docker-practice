@@ -1,29 +1,62 @@
-name: CI
+
+name: CI and Push to ECR
 
 on:
- push:
-  branches: [main]
- pull_request:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  AWS_REGION: ap-south-1
+  ECR_REPOSITORY: flask-app
+  IMAGE_TAG: ${{ github.sha }}
 
 jobs:
- build-and-test:
-  runs-on: ubuntu-latest
-  steps:
-   - name: Get the code
-     uses: actions/checkout@v4
+  build-and-push:
+    runs-on: ubuntu-latest
 
-   - name: Build the docker image
-     run: docker build -t my-first-app .
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v4
 
-   - name: Run the container
-     run: docker run -d -p 8080:5000 --name myapp my-first-app
+      - name: Build Docker image
+        run: docker build -t flask-app:$IMAGE_TAG .
 
-   - name: Test the app
-     run: |
-         sleep 5
-         curl --fail http://localhost:8080
+      - name: Run the container
+        run: docker run -d -p 8080:5000 --name myapp flask-app:$IMAGE_TAG
 
-   - name: Show logs if something failed
-     if: failure()
-     run: docker logs myapp
+      - name: Test the app
+        run: |
+          sleep 5
+          curl --fail http://localhost:8080
 
+      - name: Show logs if something failed
+        if: failure()
+        run: docker logs myapp
+
+      - name: Configure AWS credentials
+        if: github.event_name == 'push'
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Login to Amazon ECR
+        if: github.event_name == 'push'
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Tag and push Docker image to ECR
+        if: github.event_name == 'push'
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+        run: |
+          docker tag flask-app:$IMAGE_TAG $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG
+          docker tag flask-app:$IMAGE_TAG $ECR_REGISTRY/$ECR_REPOSITORY:latest
+
+          docker push $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG
+          docker push $ECR_REGISTRY/$ECR_REPOSITORY:latest
